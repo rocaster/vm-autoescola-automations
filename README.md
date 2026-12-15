@@ -33,7 +33,8 @@ graph TD
         H[Cron Job - 19:00] -->|Executes| I[/opt/backup.sh/]
         I -->|pg_dumpall| B
         I -->|tar.gz Volumes| A
-        I -->|Rclone Sync| J[(Google Drive Cloud)]
+        I -->|age encryption| L[[Encrypted archive]]
+        L -->|Rclone Sync + 30-day retention| J[(Google Drive Cloud)]
     end
 ```
 
@@ -65,8 +66,10 @@ Nine scheduled n8n workflows query Odoo directly in PostgreSQL and send personal
 - **Daily Backup Strategy (19:00):**
   - Automated script (`/opt/backup.sh`) configured via `cron`.
   - Performs a complete PostgreSQL database dump (`pg_dumpall`).
-  - Compresses Docker configuration directories and volumes.
-  - Securely uploads the compressed package to a dedicated folder in **Google Drive** using **Rclone**.
+  - Compresses Docker configuration directories and volumes and **encrypts the archive with [age](https://github.com/FiloSottile/age)** on the fly, so student data (LGPD) and the stack's `.env` never leave the server, or touch its disk, in plain text.
+  - Only the age **public key** lives on the server; the private key stays offline with the owner.
+  - Uploads the encrypted package to a dedicated folder in **Google Drive** using **Rclone**, then deletes backups older than 30 days.
+  - Refuses to run (and uploads nothing) if the key file, a tool or the database dump is missing.
 
 ---
 
@@ -95,7 +98,8 @@ Nine scheduled n8n workflows query Odoo directly in PostgreSQL and send personal
 - **Role:** Cloud disaster recovery and automated storage synchronization.
 - **Configuration:**
   - Configured via `rclone config` using OAuth2 port forwarding and the Google Drive remote (`gdrive:`).
-  - Automated cron job executed daily at 19:00 (`0 19 * * * /bin/bash /opt/backup.sh`) combining database dumps and Docker directory archives (`/home/suporte/vm-autoescola`).
+  - Automated cron job executed daily at 19:00 (`0 19 * * * /bin/bash /opt/backup.sh`) combining database dumps and Docker directory archives (`/home/suporte/vm-autoescola`), encrypted with age before upload.
+  - Restore steps (download, `age -d`, `psql`) are documented in the script header.
 
 ---
 
@@ -127,10 +131,11 @@ vm-autoescola-automations/
 1. **Workflows:** in n8n, go to *Workflows → Import from File* and select a `.json` from `workflows/`.
 2. **Credentials:** link your own *Postgres* credential (Odoo database) and, for the holiday workflow, your *Google Calendar* credential and calendar.
 3. **Evolution API:** replace `YOUR_EVOLUTION_API_KEY` in the HTTP Request nodes with your instance key (or use an n8n *Header Auth* credential), and adjust the instance name in the URL.
-4. **Backup:** copy `scripts/backup.sh` to `/opt/backup.sh`, set up an rclone remote named `gdrive`, and add the cron line shown in the script header.
+4. **Backup:** copy `scripts/backup.sh` to `/opt/backup.sh`, install `age`, generate a key pair **on your own machine** (`age-keygen -o backup-key.txt`), put only the public key (`age1...`) in `/opt/backup-recipients.txt`, set up an rclone remote named `gdrive`, and add the cron line shown in the script header. Keep `backup-key.txt` in a password manager: without it the backups cannot be restored.
 
 ---
 
 ## 🔒 Security & Compliance
 - **Data Sanitization:** All sensitive credentials, database passwords, API keys, and environment variables (`.env`) are strictly excluded from this repository.
 - **Privacy & LGPD Compliance:** Student phone numbers and personal records are processed dynamically in-memory during workflow execution and are never exposed in public logs or version control.
+- **Encrypted backups:** database dumps and the `.env` are encrypted with age before upload; the server holds only the public key, and remote copies expire after 30 days.
